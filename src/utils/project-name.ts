@@ -10,7 +10,28 @@ function expandTilde(p: string): string {
   return p
 }
 
+/**
+ * Returns the explicit project-name override from CLAUDE_MEM_PROJECT, if any.
+ * Whitespace is trimmed. Empty / whitespace-only / unset values fall through
+ * to the cwd-based logic.
+ *
+ * Used by harnesses (CloudDrove Atlas / Paperclip) and multi-tenant setups
+ * where every agent process shares a cwd shape that collapses to the same
+ * basename. See https://github.com/thedotmack/claude-mem/issues/2252.
+ */
+function getProjectNameOverride(): string | null {
+  const raw = process.env.CLAUDE_MEM_PROJECT;
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  return trimmed === '' ? null : trimmed;
+}
+
 export function getProjectName(cwd: string | null | undefined): string {
+  const override = getProjectNameOverride();
+  if (override !== null) {
+    return override;
+  }
+
   if (!cwd || cwd.trim() === '') {
     logger.warn('PROJECT_NAME', 'Empty cwd provided, using fallback', { cwd });
     return 'unknown-project';
@@ -46,6 +67,14 @@ export interface ProjectContext {
 }
 
 export function getProjectContext(cwd: string | null | undefined): ProjectContext {
+  // CLAUDE_MEM_PROJECT override short-circuits worktree composite logic too —
+  // harnesses that set the override do so to enforce isolation across agent
+  // processes that may or may not happen to live inside a git worktree.
+  const override = getProjectNameOverride();
+  if (override !== null) {
+    return { primary: override, parent: null, isWorktree: false, allProjects: [override] };
+  }
+
   const cwdProjectName = getProjectName(cwd);
 
   if (!cwd) {
